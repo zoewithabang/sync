@@ -227,7 +227,7 @@ function run() {
 }
 
 //after 1s on page, do the above, DOMContentLoaded doesn't work here for some reason
-setTimeout(run, 1000);
+//setTimeout(run, 1000);
 //document.addEventListener("DOMContentLoaded", run);
 
 //who is it??
