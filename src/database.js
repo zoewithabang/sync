@@ -1,6 +1,5 @@
 var Config = require("./config");
 var tables = require("./database/tables");
-import * as Metrics from './metrics/metrics';
 import knex from 'knex';
 import { GlobalBanDB } from './db/globalban';
 import { MetadataCacheDB } from './database/metadata_cache';
@@ -30,9 +29,19 @@ let globalBanDB = null;
 class Database {
     constructor(knexConfig = null) {
         if (knexConfig === null) {
-            knexConfig = {
-                client: 'mysql',
-                connection: {
+            let mysqlServer = Config.get('mysql.server');
+            let connection;
+            if (mysqlServer.startsWith('unix:')) {
+                connection = {
+                    socketPath: mysqlServer.slice(5),
+                    user: Config.get('mysql.user'),
+                    password: Config.get('mysql.password'),
+                    database: Config.get('mysql.database'),
+                    multipleStatements: true, // Legacy thing
+                    charset: 'utf8mb4'
+                }
+            } else {
+                connection = {
                     host: Config.get('mysql.server'),
                     port: Config.get('mysql.port'),
                     user: Config.get('mysql.user'),
@@ -40,7 +49,12 @@ class Database {
                     database: Config.get('mysql.database'),
                     multipleStatements: true, // Legacy thing
                     charset: 'utf8mb4'
-                },
+                }
+            }
+        
+            knexConfig = {
+                client: 'mysql',
+                connection,
                 pool: {
                     min: Config.get('mysql.pool-size'),
                     max: Config.get('mysql.pool-size')
@@ -53,14 +67,12 @@ class Database {
     }
 
     runTransaction(fn) {
-        const timer = Metrics.startTimer('db:queryTime');
         const end = queryLatency.startTimer();
         return this.knex.transaction(fn).catch(error => {
             queryErrorCount.inc(1);
             throw error;
         }).finally(() => {
             end();
-            Metrics.stopTimer(timer);
             queryCount.inc(1);
         });
     }
@@ -88,6 +100,9 @@ module.exports.init = function (newDB) {
                 require('@cytube/mediaquery/lib/provider/youtube').setCache(
                     new MetadataCacheDB(db)
                 );
+                require('@cytube/mediaquery/lib/provider/bitchute').setCache(
+                    new MetadataCacheDB(db)
+                );
             }).catch(error => {
                 LOGGER.error(error.stack);
                 process.exit(1);
@@ -110,7 +125,6 @@ module.exports.getGlobalBanDB = function getGlobalBanDB() {
  * Execute a database query
  */
 module.exports.query = function (query, sub, callback) {
-    const timer = Metrics.startTimer('db:queryTime');
     // 2nd argument is optional
     if (typeof sub === "function") {
         callback = sub;
@@ -157,7 +171,6 @@ module.exports.query = function (query, sub, callback) {
             process.nextTick(callback, 'Database failure', null);
         }).finally(() => {
             end();
-            Metrics.stopTimer(timer);
             queryCount.inc(1);
         });
 };
@@ -292,7 +305,10 @@ module.exports.saveUserPlaylist = function (pl, username, plname, callback) {
                 codec: pl[i].media.meta.codec,
                 bitrate: pl[i].media.meta.bitrate,
                 scuri: pl[i].media.meta.scuri,
-                embed: pl[i].media.meta.embed
+                embed: pl[i].media.meta.embed,
+                direct: pl[i].media.meta.direct,
+                textTracks: pl[i].media.meta.textTracks,
+                audioTracks: pl[i].media.meta.audioTracks
             }
         };
         time += pl[i].media.seconds || 0;
